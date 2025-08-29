@@ -1,0 +1,263 @@
+// Prisma schema for KMS Secure Docs (dev: SQLite; prod can switch to Postgres)
+// Set DATABASE_URL in .env (default for dev to file:./dev.db)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Default to SQLite for dev. For Postgres, change provider and DATABASE_URL accordingly.
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  hash      String   // password hash (argon2/scrypt)
+  emailVerified DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roles     UserRole[]
+  pages     Page[]      @relation("PageAuthor")
+  comments  Comment[]
+  threads   Thread[]
+  audits    AuditEvent[]
+  revisions PageRevision[]
+  
+  // Forum relations
+  forums          Forum[]
+  forumPosts      ForumPost[]
+  forumComments   ForumComment[]
+  forumReactions  ForumReaction[]
+
+  // NextAuth relations
+  accounts Account[]
+  sessions Session[]
+}
+
+model Role {
+  id    String     @id @default(cuid())
+  name  String     @unique // e.g., ADMIN, ISSM, ISSO, ISSE, SYSADMIN, READER
+  users UserRole[]
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User @relation(fields: [userId], references: [id])
+  role   Role @relation(fields: [roleId], references: [id])
+
+  @@id([userId, roleId])
+}
+
+model Space {
+  id          String   @id @default(cuid())
+  key         String   @unique // short key e.g., SOP, INC
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  pages       Page[]
+}
+
+model Page {
+  id          String    @id @default(cuid())
+  spaceId     String
+  parentId    String?
+  title       String
+  slug        String
+  content     String     @default("") // current content snapshot (for fast load)
+  authorId    String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  space       Space     @relation(fields: [spaceId], references: [id])
+  parent      Page?     @relation("PageToChildren", fields: [parentId], references: [id])
+  children    Page[]    @relation("PageToChildren")
+  author      User      @relation("PageAuthor", fields: [authorId], references: [id])
+  revisions   PageRevision[]
+  threads     Thread[]
+  attachments Attachment[]
+  tags        PageTags[]
+
+  @@unique([spaceId, slug])
+}
+
+model PageRevision {
+  id        String   @id @default(cuid())
+  pageId    String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+
+  page   Page @relation(fields: [pageId], references: [id])
+  author User @relation(fields: [authorId], references: [id])
+}
+
+model Thread {
+  id        String   @id @default(cuid())
+  pageId    String
+  authorId  String
+  title     String
+  status    String   @default("open") // open, resolved, closed
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  page     Page  @relation(fields: [pageId], references: [id])
+  author   User  @relation(fields: [authorId], references: [id])
+  comments Comment[]
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  threadId  String
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  thread Thread @relation(fields: [threadId], references: [id])
+  author User   @relation(fields: [authorId], references: [id])
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  pageId    String
+  path      String   // local disk path
+  fileName  String
+  mimeType  String
+  size      Int
+  createdAt DateTime @default(now())
+
+  page Page @relation(fields: [pageId], references: [id])
+}
+
+model Tag {
+  id    String     @id @default(cuid())
+  name  String     @unique
+  pages PageTags[]
+}
+
+model PageTags {
+  pageId String
+  tagId  String
+  page   Page @relation(fields: [pageId], references: [id])
+  tag    Tag  @relation(fields: [tagId], references: [id])
+
+  @@id([pageId, tagId])
+}
+
+model AuditEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  object    String   // e.g., Page:123, Space:abc
+  meta      String?  // JSON string for details
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+}
+
+// NextAuth (Auth.js) models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  oauth_token_secret String?
+  oauth_token        String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// Forum models
+model Forum {
+  id          String      @id @default(cuid())
+  name        String      @unique
+  description String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  authorId    String
+
+  author      User        @relation(fields: [authorId], references: [id])
+  posts       ForumPost[]
+}
+
+model ForumPost {
+  id        String   @id @default(cuid())
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+
+  forumId   String
+  forum     Forum    @relation(fields: [forumId], references: [id], onDelete: Cascade)
+
+  comments  ForumComment[]
+  reactions ForumReaction[]
+}
+
+model ForumComment {
+  id        String   @id @default(cuid())
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+
+  postId    String
+  post      ForumPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  parentId  String?
+  parent    ForumComment?  @relation("NestedComments", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children  ForumComment[] @relation("NestedComments")
+}
+
+model ForumReaction {
+  id        String   @id @default(cuid())
+  // e.g., 'like', 'heart', 'laugh'
+  type      String
+  createdAt DateTime @default(now())
+
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+
+  postId    String
+  post      ForumPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, authorId, type])
+}
